@@ -1,23 +1,27 @@
 # Last Response Stats
 
-A small DeepSeek Harness bundle that shows the average output speed and
-prompt-cache hit of the most recent Chat response — for example
-`42 tok/s · 87% cached` — directly under that response in the conversation
-flow.
+A small DeepSeek Harness bundle that shows the average output speed,
+prompt-cache hit, and time to first token of the most recent Chat response —
+for example `42 tok/s · 87% cache hit · 0.4s TTFT` — directly under that
+response in the conversation flow.
 
 ## What it computes
 
 ```text
 tok/s     = provider output tokens / (message settlement - first token)
 cache hit = cache-read tokens / (uncached input + cache-read + cache-write)
+TTFT      = first token - step start
+total     = message settlement - step start
 ```
 
-The first-token timestamp comes from the durable `assistant/message` stream,
-so the reading survives a page reload. Only content-bearing assistant messages
-count as a response; reasoning-only and tool-call-only messages are skipped.
-Each part is hidden when its inputs are missing: no output-token usage or
-first token means no speed, and no cache-read/cache-write report means no
-cache hit.
+The first-token timestamp comes from the durable `assistant/message` stream
+and the step start from its preceding `step/start`, so the readings survive a
+page reload. Only content-bearing assistant messages count as a response;
+reasoning-only and tool-call-only messages are skipped. Each part is hidden
+when its inputs are missing: no output-token usage or first token means no
+speed, and no cache-read/cache-write report means no cache hit. Hovering the
+reading shows the output and prompt token counts plus the total response
+time.
 
 ## Where it appears
 

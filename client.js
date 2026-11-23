@@ -9,17 +9,27 @@ window.__ModuleLoader__.load({
       label: '{value} tok/s',
       title: 'Average generation speed for the last response',
       detail: '{tokens} output tokens over {seconds} s',
-      cacheLabel: '{percent}% cached',
+      cacheLabel: '{percent}% cache hit',
       cacheTitle: 'Prompt cache hit for the last response',
       cacheDetail: '{cached} of {prompt} prompt tokens served from cache',
+      ttftLabel: 'TTFT {value}s',
+      ttftTitle: 'Time to first token',
+      ttftDetail: '{value}s from request start to first token',
+      totalTitle: 'Total response time',
+      totalDetail: '{value}s from request start to completion',
     };
     const ZH = {
       label: '{value} tok/s',
       title: '最近一次回复的平均生成速度',
       detail: '最近一次回复：{tokens} 个输出 token，用时 {seconds} 秒',
-      cacheLabel: '{percent}% 已缓存',
+      cacheLabel: '{percent}% 缓存命中',
       cacheTitle: '最近一次回复的提示词缓存命中',
       cacheDetail: '提示词缓存命中 {cached}/{prompt} 个 token',
+      ttftLabel: 'TTFT {value}s',
+      ttftTitle: '首 token 延迟',
+      ttftDetail: '从请求开始到首 token：{value} 秒',
+      totalTitle: '总响应时间',
+      totalDetail: '从请求开始到完成：{value} 秒',
     };
 
     const CSS = [
@@ -131,14 +141,19 @@ window.__ModuleLoader__.load({
       const tokensPerSecond = hasSpeed ? outputTokens / (decodeMs / 1000) : null;
       const hasFiniteSpeed =
         tokensPerSecond !== null && Number.isFinite(tokensPerSecond) && tokensPerSecond > 0;
+      const ttftMs = stats.ttftMs;
+      const totalMs = stats.totalMs;
+      const hasTtft = typeof ttftMs === 'number' && ttftMs >= 0;
+      const hasTotal = typeof totalMs === 'number' && totalMs >= 0;
       const cache = cacheHitReading(stats);
-      if (!hasFiniteSpeed && cache === null) return null;
+      if (!hasFiniteSpeed && cache === null && !hasTtft) return null;
 
       const speedLabel = hasFiniteSpeed
         ? t('label', { value: formatSpeed(tokensPerSecond) })
         : null;
       const cacheLabel = cache !== null ? t('cacheLabel', { percent: cache.percent }) : null;
-      const label = [speedLabel, cacheLabel].filter(Boolean).join(' · ');
+      const ttftLabel = hasTtft ? t('ttftLabel', { value: formatSeconds(ttftMs) }) : null;
+      const label = [speedLabel, cacheLabel, ttftLabel].filter(Boolean).join(' · ');
 
       const titleParts = [];
       if (speedLabel !== null) {
@@ -157,6 +172,16 @@ window.__ModuleLoader__.load({
           })}`,
         );
       }
+      if (hasTtft) {
+        titleParts.push(
+          `${t('ttftTitle')} · ${t('ttftDetail', { value: formatSeconds(ttftMs) })}`,
+        );
+      }
+      if (hasTotal) {
+        titleParts.push(
+          `${t('totalTitle')} · ${t('totalDetail', { value: formatSeconds(totalMs) })}`,
+        );
+      }
 
       const data = {};
       if (speedLabel !== null) {
@@ -168,6 +193,8 @@ window.__ModuleLoader__.load({
         data['data-cache-read-tokens'] = cache.cachedTokens;
         data['data-prompt-tokens'] = cache.promptTokens;
       }
+      if (hasTtft) data['data-ttft-ms'] = ttftMs;
+      if (hasTotal) data['data-total-ms'] = totalMs;
 
       return h(
         'span',

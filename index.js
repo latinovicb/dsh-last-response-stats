@@ -3,8 +3,8 @@
  *
  * `lastResponseStats` is a per-Session projection over the durable log: the
  * most recent content-bearing assistant message, its provider token usage
- * (output and prompt-cache buckets), and its decode window (first token ->
- * message settlement). The Client reads the whole value through
+ * (output and prompt-cache buckets), and its first-token, decode, and total
+ * latency. The Client reads the whole value through
  * `useProjection('lastResponseStats')`; no Client-side event folding is
  * involved.
  */
@@ -23,6 +23,14 @@ const EMPTY_STATE = Object.freeze({
   cacheWriteTokens: null,
   /** completedTime - firstTokenTime in milliseconds, or null when undecidable. */
   decodeMs: null,
+  /** firstTokenTime - stepStartTime in milliseconds, or null without a step start. */
+  ttftMs: null,
+  /** completedTime - stepStartTime in milliseconds, or null without a step start. */
+  totalMs: null,
+  /** Start boundary of the step currently being folded. */
+  stepStartTime: null,
+  stepStartTurn: null,
+  stepStartStep: null,
   /** First token delta timestamp, or null when the stream records none. */
   firstTokenTime: null,
   /** assistant/message settlement timestamp, or null before the first response. */
@@ -50,7 +58,7 @@ function isNullableNumber(value) {
  * on these schemas; the structural checks keep a malformed persisted-cache
  * row from seeding a fold.
  * @param {unknown} value
- * @returns {{ seq: number, turn: number | null, step: number | null, outputTokens: number | null, inputTokens: number | null, cacheReadTokens: number | null, cacheWriteTokens: number | null, decodeMs: number | null, firstTokenTime: number | null, completedTime: number | null }}
+ * @returns {{ seq: number, turn: number | null, step: number | null, outputTokens: number | null, inputTokens: number | null, cacheReadTokens: number | null, cacheWriteTokens: number | null, decodeMs: number | null, ttftMs: number | null, totalMs: number | null, stepStartTime: number | null, stepStartTurn: number | null, stepStartStep: number | null, firstTokenTime: number | null, completedTime: number | null }}
  */
 function parseState(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -65,6 +73,11 @@ function parseState(value) {
     cacheReadTokens,
     cacheWriteTokens,
     decodeMs,
+    ttftMs,
+    totalMs,
+    stepStartTime,
+    stepStartTurn,
+    stepStartStep,
     firstTokenTime,
     completedTime,
   } = value;
@@ -92,6 +105,21 @@ function parseState(value) {
   if (!isNullableCount(decodeMs)) {
     throw new TypeError('lastResponseStats decodeMs must be a non-negative integer or null');
   }
+  if (!isNullableCount(ttftMs)) {
+    throw new TypeError('lastResponseStats ttftMs must be a non-negative integer or null');
+  }
+  if (!isNullableCount(totalMs)) {
+    throw new TypeError('lastResponseStats totalMs must be a non-negative integer or null');
+  }
+  if (!isNullableNumber(stepStartTime)) {
+    throw new TypeError('lastResponseStats stepStartTime must be a finite number or null');
+  }
+  if (!(stepStartTurn === null || (Number.isSafeInteger(stepStartTurn) && stepStartTurn >= 0))) {
+    throw new TypeError('lastResponseStats stepStartTurn must be a non-negative integer or null');
+  }
+  if (!(stepStartStep === null || (Number.isSafeInteger(stepStartStep) && stepStartStep >= 0))) {
+    throw new TypeError('lastResponseStats stepStartStep must be a non-negative integer or null');
+  }
   if (!isNullableNumber(firstTokenTime)) {
     throw new TypeError('lastResponseStats firstTokenTime must be a finite number or null');
   }
@@ -107,6 +135,11 @@ function parseState(value) {
     cacheReadTokens,
     cacheWriteTokens,
     decodeMs,
+    ttftMs,
+    totalMs,
+    stepStartTime,
+    stepStartTurn,
+    stepStartStep,
     firstTokenTime,
     completedTime,
   };
@@ -234,6 +267,20 @@ function usageOf(event) {
  * @returns {typeof EMPTY_STATE}
  */
 function fold(state, event) {
+  if (event.type === 'step/start') {
+    if (!isFiniteNumber(event.time)) return state;
+    const turn = event.data.turn;
+    const step = event.data.step;
+    if (!Number.isSafeInteger(turn) || turn < 0 || !Number.isSafeInteger(step) || step < 0) {
+      return state;
+    }
+    return {
+      ...state,
+      stepStartTime: event.time,
+      stepStartTurn: turn,
+      stepStartStep: step,
+    };
+  }
   if (event.type !== 'assistant/message' || event.surfaceOp !== 'append') return state;
   if (event.seq <= state.seq) return state;
   const message = event.data.message;
@@ -252,7 +299,20 @@ function fold(state, event) {
     firstTokenTime !== null && completedTime > firstTokenTime
       ? completedTime - firstTokenTime
       : null;
+  const hasStepStart =
+    state.stepStartTime !== null &&
+    state.stepStartTurn === event.data.turn &&
+    state.stepStartStep === event.data.step;
+  const ttftMs =
+    hasStepStart && firstTokenTime !== null && firstTokenTime >= state.stepStartTime
+      ? firstTokenTime - state.stepStartTime
+      : null;
+  const totalMs =
+    hasStepStart && completedTime >= state.stepStartTime
+      ? completedTime - state.stepStartTime
+      : null;
   return {
+    ...state,
     seq: event.seq,
     turn: event.data.turn,
     step: event.data.step,
@@ -261,6 +321,8 @@ function fold(state, event) {
     cacheReadTokens,
     cacheWriteTokens,
     decodeMs,
+    ttftMs,
+    totalMs,
     firstTokenTime,
     completedTime,
   };
@@ -276,7 +338,7 @@ export function apply(ctx) {
   ctx.sessionProjections.register({
     key: 'lastResponseStats',
     stateSchema,
-    stateVersion: 2,
+    stateVersion: 3,
     init: () => EMPTY_STATE,
     apply: fold,
     wire: {

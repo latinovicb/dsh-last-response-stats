@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Last Response Stats",
-    "description": "Adds average output tok/s and prompt-cache hit under the most recent Chat response."
+    "description": "Adds output tok/s, prompt-cache hit, and TTFT under the most recent Chat response."
   }
 }
